@@ -10,7 +10,7 @@
       "links": [
         { "title": "VAT Notice 700", "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide" }
       ],
-      "path": "vatDueSales"
+      "path": "/vatDueSales"
     }
   ],
   "welshFeedback": [
@@ -22,7 +22,7 @@
       "links": [
         { "title": "Hysbysiad TAW 700", "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide" }
       ],
-      "path": "vatDueSales"
+      "path": "/vatDueSales"
     }
   ]
 }
