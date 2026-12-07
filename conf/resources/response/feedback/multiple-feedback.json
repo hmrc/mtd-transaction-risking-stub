@@ -10,7 +10,7 @@
       "links": [
         { "title": "VAT Notice 700", "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide" }
       ],
-      "path": "vatDueSales"
+      "path": "/vatDueSales"
     },
     {
       "itemNumber": "2",
@@ -20,7 +20,7 @@
       "links": [
         { "title": "VAT Notice 700", "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide" }
       ],
-      "path": "totalValuePurchasesExVAT"
+      "path": "/totalValuePurchasesExVAT"
     }
   ],
   "welshFeedback": [
@@ -35,7 +35,7 @@
           "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide"
         }
       ],
-      "path": "vatDueSales"
+      "path": "/vatDueSales"
     },
     {
       "itemNumber": "2",
@@ -48,7 +48,7 @@
           "url": "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide"
         }
       ],
-      "path": "totalValuePurchasesExVAT"
+      "path": "/totalValuePurchasesExVAT"
     }
   ]
 }
