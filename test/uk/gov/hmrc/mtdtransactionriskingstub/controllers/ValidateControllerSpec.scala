@@ -24,14 +24,14 @@ import play.api.http.Status.*
 import play.api.libs.json.{JsObject, JsValue, Json}
 import play.api.test.FakeRequest
 import play.api.test.Helpers.{contentAsJson, defaultAwaitTimeout, header, status, stubControllerComponents}
-import uk.gov.hmrc.mtdtransactionriskingstub.controllers.downstreams.ValidateController
+import uk.gov.hmrc.mtdtransactionriskingstub.utils.StubResource
 
 class ValidateControllerSpec extends AnyWordSpec, Matchers:
 
   private given system: ActorSystem  = ActorSystem("test")
   private given mat:    Materializer = Materializer(system)
 
-  private val controller = new ValidateController(stubControllerComponents())
+  private val controller = new ValidateController(stubControllerComponents(), new StubResource)
   private val vrn        = "123456789"
 
   private val validBody: JsValue = Json.parse(
@@ -51,9 +51,13 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
       |""".stripMargin
   )
 
-  private def requestWith(body: JsValue, correlationId: Option[String] = None) =
-    val base = FakeRequest("POST", s"/internal/validate/$vrn").withBody(body)
-    correlationId.fold(base)(id => base.withHeaders("X-CorrelationId" -> id))
+  // Fails validation on two rules
+  private val invalidBody: JsValue =
+    validBody.as[JsObject] + ("vatDueSales" -> Json.toJson("five")) + ("periodKey" -> Json.toJson("TOOLONG"))
+
+  private def requestWith(body: JsValue, correlationId: Option[String] = None, scenario: Option[String] = None) =
+    val headers = correlationId.map("X-CorrelationId" -> _).toSeq ++ scenario.map("Gov-Test-Scenario" -> _)
+    FakeRequest("POST", s"/internal/validate/$vrn").withBody(body).withHeaders(headers*)
 
   "validateReturn" should :
 
@@ -70,7 +74,7 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
 
     "return 400 PERIOD_KEY_INVALID when no open obligation matches the period key" in :
       val requestBody = validBody.as[JsObject] + ("periodKey" -> Json.toJson("ZZ99"))
-      val result = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
+      val result      = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
 
       status(result) shouldBe BAD_REQUEST
       (contentAsJson(result) \ "code").as[String] shouldBe "PERIOD_KEY_INVALID"
@@ -79,7 +83,7 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
 
     "return 403 TAX_PERIOD_NOT_ENDED for a period that has not ended" in :
       val requestBody = validBody.as[JsObject] + ("periodKey" -> Json.toJson("ZZ98"))
-      val result = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
+      val result      = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
 
       status(result) shouldBe FORBIDDEN
       (contentAsJson(result) \ "code").as[String] shouldBe "TAX_PERIOD_NOT_ENDED"
@@ -87,7 +91,7 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
 
     "return 403 RULE_INSOLVENT_TRADER for an insolvent trader" in :
       val requestBody = validBody.as[JsObject] + ("periodKey" -> Json.toJson("ZZ97"))
-      val result = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
+      val result      = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
 
       status(result) shouldBe FORBIDDEN
       (contentAsJson(result) \ "code").as[String] shouldBe "RULE_INSOLVENT_TRADER"
@@ -95,16 +99,14 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
 
     "return 503 SERVICE_UNAVAILABLE when the obligations lookup fails" in :
       val requestBody = validBody.as[JsObject] + ("periodKey" -> Json.toJson("ZZ96"))
-      val result = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
+      val result      = controller.validateReturn(vrn)(requestWith(requestBody, Some("test-id")))
 
       status(result) shouldBe SERVICE_UNAVAILABLE
       (contentAsJson(result) \ "code").as[String] shouldBe "SERVICE_UNAVAILABLE"
       header("X-CorrelationId", result) shouldBe Some("test-id")
 
     "return 400 with an INVALID_REQUEST wrapper and errors array when multiple rules fail" in :
-      val badBody = validBody.as[JsObject] +
-        ("vatDueSales" -> Json.toJson("five")) + ("periodKey" -> Json.toJson("TOOLONG"))
-      val result  = controller.validateReturn(vrn)(requestWith(badBody, Some("test-id")))
+      val result = controller.validateReturn(vrn)(requestWith(invalidBody, Some("test-id")))
 
       status(result) shouldBe BAD_REQUEST
       (contentAsJson(result) \ "code").as[String] shouldBe "INVALID_REQUEST"
@@ -114,3 +116,60 @@ class ValidateControllerSpec extends AnyWordSpec, Matchers:
       val result = controller.validateReturn("notAVrn")(requestWith(validBody))
       status(result) shouldBe BAD_REQUEST
       (contentAsJson(result) \ "code").as[String] shouldBe "VRN_INVALID"
+
+  "validateReturn with a Gov-Test-Scenario header" should :
+
+    Seq(
+      "INVALID_VRN"          -> BAD_REQUEST,
+      "INVALID_PERIODKEY"    -> BAD_REQUEST,
+      "INVALID_REQUEST"      -> BAD_REQUEST,
+      "TAX_PERIOD_NOT_ENDED" -> FORBIDDEN,
+      "INSOLVENT_TRADER"     -> FORBIDDEN
+    ).foreach { (scenario, expectedStatus) =>
+      s"return $expectedStatus with an error body for $scenario even with a valid body" in :
+        val result = controller.validateReturn(vrn)(requestWith(validBody, Some("test-id"), Some(scenario)))
+
+        status(result) shouldBe expectedStatus
+        (contentAsJson(result) \ "code").as[String] should not be empty
+        header("X-CorrelationId", result) shouldBe Some("test-id")
+    }
+
+    Seq("DEFAULT", "MULTIPLE_FEEDBACK", "NO_FEEDBACK").foreach { scenario =>
+      s"return an obligation for $scenario even when the body would fail validation" in :
+        val result = controller.validateReturn(vrn)(requestWith(invalidBody, Some("test-id"), Some(scenario)))
+
+        status(result) shouldBe OK
+        (contentAsJson(result) \ "periodKey").as[String] shouldBe "TOOLONG"
+    }
+
+    Seq("ZZ99", "ZZ98", "ZZ97", "ZZ96").foreach { periodKey =>
+      s"ignore the special period key $periodKey for a feedback scenario" in :
+        val requestBody = validBody.as[JsObject] + ("periodKey" -> Json.toJson(periodKey))
+        val result      = controller.validateReturn(vrn)(requestWith(requestBody, scenario = Some("DEFAULT")))
+
+        status(result) shouldBe OK
+        (contentAsJson(result) \ "periodKey").as[String] shouldBe periodKey
+    }
+
+    "return an obligation for a feedback scenario even with a malformed VRN" in :
+      val result = controller.validateReturn("notAVrn")(requestWith(validBody, scenario = Some("MULTIPLE_FEEDBACK")))
+
+      status(result) shouldBe OK
+
+    "return a test-only error for an unknown scenario" in :
+      val result = controller.validateReturn(vrn)(requestWith(validBody, scenario = Some("NOT_A_SCENARIO")))
+
+      status(result) shouldBe BAD_REQUEST
+      (contentAsJson(result) \ "code").as[String] shouldBe "TEST_ONLY_UNMATCHED_STUB_ERROR"
+
+    "return a test-only error for an acknowledge scenario" in :
+      val result = controller.validateReturn(vrn)(requestWith(validBody, scenario = Some("ACKNOWLEDGEMENT_VALIDATION_FAILED")))
+
+      status(result) shouldBe BAD_REQUEST
+      (contentAsJson(result) \ "code").as[String] shouldBe "TEST_ONLY_UNMATCHED_STUB_ERROR"
+
+    "treat '-' as no scenario so the body is validated" in :
+      val result = controller.validateReturn(vrn)(requestWith(invalidBody, scenario = Some("-")))
+
+      status(result) shouldBe BAD_REQUEST
+      (contentAsJson(result) \ "code").as[String] shouldBe "INVALID_REQUEST"

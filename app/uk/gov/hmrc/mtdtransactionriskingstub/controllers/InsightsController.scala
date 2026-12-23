@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package uk.gov.hmrc.mtdtransactionriskingstub.controllers.downstreams
+package uk.gov.hmrc.mtdtransactionriskingstub.controllers
 
 import play.api.Logging
 import play.api.libs.json.Json

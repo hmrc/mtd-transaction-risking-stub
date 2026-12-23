@@ -25,51 +25,57 @@ import play.api.http.Status.*
 import play.api.libs.json.{JsNull, JsObject, JsValue, Json}
 import play.api.test.FakeRequest
 import play.api.test.Helpers.{contentAsJson, contentAsString, defaultAwaitTimeout, status, stubControllerComponents}
-import uk.gov.hmrc.mtdtransactionriskingstub.controllers.downstreams.RdsController
 import uk.gov.hmrc.mtdtransactionriskingstub.services.RdsReportService
-import uk.gov.hmrc.mtdtransactionriskingstub.utils.StubPeriodKeys
+import uk.gov.hmrc.mtdtransactionriskingstub.utils.{StubPeriodKeys, StubResource}
 
 class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
 
-  private val controller = new RdsController(stubControllerComponents())
-  private val fixedId = "2dd537bc-4244-4ebf-bac9-96321be13cdc"
-  private val vrn = "123456789"
+  private val controller = new RdsController(stubControllerComponents(), new StubResource)
+  private val fixedId    = "2dd537bc-4244-4ebf-bac9-96321be13cdc"
+  private val vrn        = "123456789"
 
-  private given mat: Materializer = Materializer(system)
+  private val wrongCorrelationId = "9EEB55EF4FA9A24954BC982DF1D59B3D02BC097F6B1377B8B335C7583D92B959"
 
   private given system: ActorSystem = ActorSystem("test")
 
+  private given mat: Materializer = Materializer(system)
+
   private def acknowledgeRequest(correlationId: String): JsValue = inputs(
-    "correlationId" -> Json.toJson(correlationId),
-    "feedbackId" -> Json.toJson(fixedId),
-    "vrn" -> Json.toJson(vrn),
+    "correlationId"     -> Json.toJson(correlationId),
+    "feedbackId"        -> Json.toJson(fixedId),
+    "vrn"               -> Json.toJson(vrn),
     "presentedDateTime" -> Json.toJson("2026-02-15T09:35:15.094Z")
   )
 
   private def inputs(entries: (String, JsValue)*): JsValue =
     Json.obj("inputs" -> entries.map((name, value) => Json.obj("name" -> name, "value" -> value)))
 
-  private def generateFor(periodKey: String) = generate(reportRequest(periodKey))
+  private def generateFor(periodKey: String, scenario: Option[String] = None) =
+    generate(reportRequest(periodKey), scenario)
 
   private def reportRequest(periodKey: String): JsValue = inputs(
-    "fixedId" -> Json.toJson(fixedId),
-    "vrn" -> Json.toJson(vrn),
-    "periodKey" -> Json.toJson(periodKey),
-    "startDate" -> Json.toJson("2026-01-01"),
-    "endDate" -> Json.toJson("2026-03-31"),
+    "fixedId"      -> Json.toJson(fixedId),
+    "vrn"          -> Json.toJson(vrn),
+    "periodKey"    -> Json.toJson(periodKey),
+    "startDate"    -> Json.toJson("2026-01-01"),
+    "endDate"      -> Json.toJson("2026-03-31"),
     "customerType" -> Json.toJson("T"),
-    "vatDueSales" -> Json.toJson(100.00)
+    "vatDueSales"  -> Json.toJson(100.00)
   )
 
-  private def generate(body: JsValue) =
+  private def generate(body: JsValue, scenario: Option[String] = None) =
     controller.generateReport()(
       FakeRequest("POST", "/rds/assessments/generate")
         .withBody(body)
-        .withHeaders("X-CorrelationId" -> "test-correlation-id")
+        .withHeaders(Seq("X-CorrelationId" -> "test-correlation-id") ++ scenario.map("Gov-Test-Scenario" -> _)*)
     )
 
-  private def acknowledge(body: JsValue) =
-    controller.acknowledge()(FakeRequest("POST", "/rds/assessments/acknowledge").withBody(body))
+  private def acknowledge(body: JsValue, scenario: Option[String] = None) =
+    controller.acknowledge()(
+      FakeRequest("POST", "/rds/assessments/acknowledge")
+        .withBody(body)
+        .withHeaders(scenario.map("Gov-Test-Scenario" -> _).toSeq*)
+    )
 
   private def output(json: JsValue, name: String): Option[JsValue] =
     outputs(json).find(o => (o \ "name").as[String] == name).map(o => (o \ "value").as[JsValue])
@@ -82,6 +88,9 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
   private def rows(grid: JsValue): Seq[Seq[String]] =
     (grid \ 1 \ "data").as[Seq[Seq[String]]]
 
+  private def itemNumbers(json: JsValue, grid: String): Seq[String] =
+    rows(output(json, grid).value).map(_.head)
+
   "generateReport" should :
 
     "return 201 with the outputs RDS returns, and no responseCode" in :
@@ -90,7 +99,7 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
       status(result) shouldBe CREATED
 
       val names = outputs(contentAsJson(result)).map(o => (o \ "name").as[String])
-      names should contain allOf("correlationId", "createdDttm", "englishActions", "feedbackId", "vrn", "welshActions", "rt_Record_Contacts_Outer")
+      names should contain allOf ("correlationId", "createdDttm", "englishActions", "feedbackId", "vrn", "welshActions", "rt_Record_Contacts_Outer")
       names should not contain "responseCode"
 
     "echo fixedId as the feedbackId, and the vrn" in :
@@ -99,7 +108,7 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
       output(json, "feedbackId").value.as[String] shouldBe fixedId
       output(json, "vrn").value.as[String] shouldBe vrn
 
-    "return the stub correlation id" in :
+    "return the stub correlation id when there is feedback" in :
       output(contentAsJson(generateFor("AB12")), "correlationId").value.as[String] shouldBe RdsReportService.rdsCorrelationId
 
     "return upper-case grid columns with separate link title and url" in :
@@ -126,9 +135,6 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
         data.head.last shouldBe "0"
       }
 
-    "return a correlation id when there is feedback" in :
-      output(contentAsJson(generateFor("AB12")), "correlationId").value.as[String] shouldBe RdsReportService.rdsCorrelationId
-
     "return 201 with a body that is not a report when the malformed key is used" in :
       val result = generateFor(StubPeriodKeys.rdsMalformedReport)
 
@@ -151,21 +157,65 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
       val result = generate(inputs("fixedId" -> Json.toJson(fixedId)))
 
       status(result) shouldBe CREATED
-      rows(output(contentAsJson(result), "englishActions").value).map(_.head) shouldBe Seq("1")
+      itemNumbers(contentAsJson(result), "englishActions") shouldBe Seq("1")
 
     "generate a distinct feedback id for each report when no fixedId is sent" in :
       val feedbackIdOf = (json: JsValue) => output(json, "feedbackId").value.as[String]
 
-      val first = feedbackIdOf(contentAsJson(generate(inputs("periodKey" -> Json.toJson("AB12")))))
+      val first  = feedbackIdOf(contentAsJson(generate(inputs("periodKey" -> Json.toJson("AB12")))))
       val second = feedbackIdOf(contentAsJson(generate(inputs("periodKey" -> Json.toJson("AB12")))))
 
       first should not be second
+
+  "generateReport with a Gov-Test-Scenario header" should :
+
+    "return two feedback items in each language for MULTIPLE_FEEDBACK" in :
+      val json = contentAsJson(generateFor("AB12", Some("MULTIPLE_FEEDBACK")))
+
+      itemNumbers(json, "englishActions") shouldBe Seq("1", "2")
+      itemNumbers(json, "welshActions") shouldBe Seq("1", "2")
+      output(json, "correlationId").value.as[String] shouldBe RdsReportService.rdsCorrelationId
+
+    "return the item 0 message and no correlation id for NO_FEEDBACK" in :
+      val json = contentAsJson(generateFor("AB12", Some("NO_FEEDBACK")))
+
+      itemNumbers(json, "englishActions") shouldBe Seq("0")
+      itemNumbers(json, "welshActions") shouldBe Seq("0")
+      output(json, "correlationId").value shouldBe JsNull
+
+    "return one feedback item for DEFAULT" in :
+      val result = generateFor("AB12", Some("DEFAULT"))
+
+      status(result) shouldBe CREATED
+      itemNumbers(contentAsJson(result), "englishActions") shouldBe Seq("1")
+
+    Seq(
+      StubPeriodKeys.rdsBadRequest,
+      StubPeriodKeys.rdsNotFound,
+      StubPeriodKeys.rdsServiceUnavailable,
+      StubPeriodKeys.rdsMalformedReport,
+      StubPeriodKeys.rdsNoFeedback
+    ).foreach { periodKey =>
+      s"ignore the special period key $periodKey for DEFAULT" in :
+        val result = generateFor(periodKey, Some("DEFAULT"))
+
+        status(result) shouldBe CREATED
+        itemNumbers(contentAsJson(result), "englishActions") shouldBe Seq("1")
+    }
+
+    "choose the report by scenario whatever the period key is" in :
+      val json = contentAsJson(generateFor(StubPeriodKeys.rdsServiceUnavailable, Some("MULTIPLE_FEEDBACK")))
+
+      itemNumbers(json, "englishActions") shouldBe Seq("1", "2")
+
+    "treat '-' as no scenario" in :
+      status(generateFor(StubPeriodKeys.rdsNotFound, Some("-"))) shouldBe NOT_FOUND
 
   "acknowledge" should :
 
     "return 201 with responseCode 202 when the correlation id matches the one the stub issued" in :
       val result = acknowledge(acknowledgeRequest(RdsReportService.rdsCorrelationId))
-      val json = contentAsJson(result)
+      val json   = contentAsJson(result)
 
       status(result) shouldBe CREATED
       output(json, "vrn").value.as[String] shouldBe vrn
@@ -175,8 +225,8 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
       output(json, "createdDttm") shouldBe defined
 
     "return 201 with responseCode 401 when the correlation id does not match" in :
-      val result = acknowledge(acknowledgeRequest("9EEB55EF4FA9A24954BC982DF1D59B3D02BC097F6B1377B8B335C7583D92B959"))
-      val json = contentAsJson(result)
+      val result = acknowledge(acknowledgeRequest(wrongCorrelationId))
+      val json   = contentAsJson(result)
 
       status(result) shouldBe CREATED
       output(json, "responseCode").value.as[Int] shouldBe 401
@@ -191,3 +241,51 @@ class RdsControllerSpec extends AnyWordSpec, Matchers, OptionValues:
 
     "return 400 when the body is not an inputs envelope" in :
       status(acknowledge(Json.obj("unexpected" -> "shape"))) shouldBe BAD_REQUEST
+
+  "acknowledge with a Gov-Test-Scenario header" should :
+
+    "accept the acknowledgement for DEFAULT even with a wrong correlation id" in :
+      val json = contentAsJson(acknowledge(acknowledgeRequest(wrongCorrelationId), Some("DEFAULT")))
+
+      output(json, "responseCode").value.as[Int] shouldBe 202
+
+    "reject the acknowledgement for ACKNOWLEDGEMENT_VALIDATION_FAILED even with the right correlation id" in :
+      val result = acknowledge(acknowledgeRequest(RdsReportService.rdsCorrelationId), Some("ACKNOWLEDGEMENT_VALIDATION_FAILED"))
+
+      status(result) shouldBe CREATED
+      output(contentAsJson(result), "responseCode").value.as[Int] shouldBe 401
+
+    Seq(
+      "INVALID_VRN"           -> BAD_REQUEST,
+      "INVALID_REPORTID"      -> BAD_REQUEST,
+      "INVALID_DATETIME"      -> BAD_REQUEST,
+      "INVALID_CORRELATIONID" -> BAD_REQUEST,
+      "INVALID_CREDENTIALS"   -> UNAUTHORIZED,
+      "NOT_AUTHORISED"        -> FORBIDDEN,
+      "NOT_FOUND"             -> NOT_FOUND
+    ).foreach { (scenario, expectedStatus) =>
+      s"return $expectedStatus with an error body for $scenario" in :
+        val result = acknowledge(acknowledgeRequest(RdsReportService.rdsCorrelationId), Some(scenario))
+
+        status(result) shouldBe expectedStatus
+        (contentAsJson(result) \ "code").as[String] should not be empty
+    }
+
+    "return the old REPORT_ID_INVALID error for INVALID_REPORTID" in :
+      val result = acknowledge(acknowledgeRequest(RdsReportService.rdsCorrelationId), Some("INVALID_REPORTID"))
+
+      (contentAsJson(result) \ "code").as[String] shouldBe "REPORT_ID_INVALID"
+
+    "return a test-only error for an unknown scenario" in :
+      val result = acknowledge(acknowledgeRequest(RdsReportService.rdsCorrelationId), Some("NOT_A_SCENARIO"))
+
+      status(result) shouldBe BAD_REQUEST
+      (contentAsJson(result) \ "code").as[String] shouldBe "TEST_ONLY_UNMATCHED_STUB_ERROR"
+
+    "treat '-' as no scenario so the correlation id decides" in :
+      val json = contentAsJson(acknowledge(acknowledgeRequest(wrongCorrelationId), Some("-")))
+
+      output(json, "responseCode").value.as[Int] shouldBe 401
+
+    "still return 400 when the body is not an inputs envelope" in :
+      status(acknowledge(Json.obj("unexpected" -> "shape"), Some("DEFAULT"))) shouldBe BAD_REQUEST

@@ -26,7 +26,7 @@ class StubResourceSpec extends AnyWordSpec, Matchers:
   "findResource" should:
 
     "return the file contents when the resource exists" in:
-      stubResource.findResource("resources/response/feedback/default-single-feedback.json") shouldBe defined
+      stubResource.findResource("resources/response/acknowledge/error-invalid-report-id.json") shouldBe defined
 
     "return None when the resource does not exist" in:
       stubResource.findResource("resources/response/does-not-exist.json") shouldBe None
@@ -46,15 +46,4 @@ class StubResourceSpec extends AnyWordSpec, Matchers:
         stubResource.loadErrorResponse("acknowledge", "missing-file.json")
       }
       ex.getMessage should include("resources/response/acknowledge/missing-file.json")
-
-  "loadFeedbackResponse" should:
-
-    "load a feedback template and substitute fresh reportId and correlationId" in:
-      val json = stubResource.loadFeedbackResponse("default-single-feedback.json")
-      (json \ "reportId").as[String] should not be "ReportId"
-      (json \ "correlationId").as[String] should not be "CorrelationId"
-
-    "generate a different reportId on each call" in:
-      val first  = (stubResource.loadFeedbackResponse("default-single-feedback.json") \ "reportId").as[String]
-      val second = (stubResource.loadFeedbackResponse("default-single-feedback.json") \ "reportId").as[String]
-      first should not be second
+      

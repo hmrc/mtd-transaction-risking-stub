@@ -19,34 +19,12 @@ package uk.gov.hmrc.mtdtransactionriskingstub.utils
 import play.api.Logging
 import play.api.libs.json.{JsValue, Json}
 
-import java.security.SecureRandom
-import java.util.UUID
 import javax.inject.Singleton
 import scala.io.Source
 import scala.util.Using
 
 @Singleton
 class StubResource extends Logging:
-
-  def loadFeedbackResponse(fileName: String): JsValue =
-    val reportId      = UUID.randomUUID().toString
-    val correlationId = generateCorrelationId()
-
-    val templateContent = load("feedback", fileName)
-    Json.parse(
-      templateContent
-        .replace("ReportId",      reportId)
-        .replace("CorrelationId", correlationId)
-    )
-
-  def loadRdsAcknowledgeResponse(fileName: String, vrn: String, feedbackId: String): JsValue =
-    val templateContent = load("rds/acknowledge", fileName)
-    Json.parse(
-      templateContent
-        .replace("Vrn", vrn)
-        .replace("FeedbackId", feedbackId)
-        .replace("CreatedDttm", java.time.Instant.now().toString)
-    )
 
   def loadErrorResponse(folder: String, fileName: String): JsValue =
     Json.parse(load(folder, fileName))
@@ -66,10 +44,3 @@ class StubResource extends Logging:
       } { stream =>
         Using(stream)(Source.fromInputStream(_).mkString).toOption
       }
-
-  private val random = new SecureRandom()
-
-  private def generateCorrelationId(): String =
-    val bytes = new Array[Byte](32)
-    random.nextBytes(bytes)
-    bytes.map("%02X".format(_)).mkString
