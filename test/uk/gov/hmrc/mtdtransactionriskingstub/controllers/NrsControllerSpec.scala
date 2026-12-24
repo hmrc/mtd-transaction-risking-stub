@@ -24,7 +24,6 @@ import play.api.http.Status.*
 import play.api.libs.json.{JsObject, JsValue, Json}
 import play.api.test.FakeRequest
 import play.api.test.Helpers.{contentAsJson, defaultAwaitTimeout, status, stubControllerComponents}
-import uk.gov.hmrc.mtdtransactionriskingstub.controllers.downstreams.NrsController
 import uk.gov.hmrc.mtdtransactionriskingstub.services.NrsStubService
 
 import java.nio.charset.StandardCharsets.UTF_8

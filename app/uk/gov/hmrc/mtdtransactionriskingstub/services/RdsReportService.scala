@@ -26,10 +26,11 @@ object RdsReportService:
 
   val rdsCorrelationId = "E9F65715BBC9222477B27074804BBDD5C73CDE62F84D8B00CFD05B883534AF3D"
 
-  private val reportModule = "HMRC_ASSIST_VAT_FINSUB_FEEDBACK"
+  private val reportModule      = "HMRC_ASSIST_VAT_FINSUB_FEEDBACK"
   private val acknowledgeModule = "HMRC_ASSIST_VAT_FINSUB_FEEDBACK_ACK"
 
   private val columns = Seq("ITEMNUMBER", "MESSAGE", "ACTION", "TITLE", "LINKTITLE", "LINKURL", "PATH")
+
   private val englishFeedback = ActionRow(
     "1",
     "The VAT due on sales figure appears lower than expected based on your total sales value.",
@@ -48,6 +49,27 @@ object RdsReportService:
     "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide",
     "vatDueSales"
   )
+
+  // A second item, used with item 1 for the MULTIPLE_FEEDBACK scenario
+  private val englishSecondFeedback = ActionRow(
+    "2",
+    "The VAT reclaimed figure appears higher than expected compared with your total purchases.",
+    "Please review box 4 and box 7 of your VAT return.",
+    "HMRC feedback: VAT reclaimed appears high",
+    "VAT Notice 700",
+    "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide",
+    "vatReclaimedCurrPeriod"
+  )
+  private val welshSecondFeedback = ActionRow(
+    "2",
+    "Mae'r ffigur TAW a adenillwyd yn ymddangos yn uwch na'r disgwyl o'i gymharu â chyfanswm eich pryniannau.",
+    "Adolygwch flwch 4 a blwch 7 eich ffurflen TAW.",
+    "Adborth CThEF: Mae TAW a adenillwyd yn ymddangos yn uchel",
+    "Hysbysiad TAW 700",
+    "https://www.gov.uk/guidance/vat-notice-700-the-vat-guide",
+    "vatReclaimedCurrPeriod"
+  )
+
   // RDS sends item 0 with PATH "0" when it has nothing to report
   private val englishNoFeedback = ActionRow(
     "0",
@@ -71,6 +93,16 @@ object RdsReportService:
   def reportFor(feedbackId: String, vrn: String): JsValue =
     report(feedbackId, vrn, Some(rdsCorrelationId), Seq(englishFeedback), Seq(welshFeedback))
 
+  // Two feedback items in each language, for the MULTIPLE_FEEDBACK scenario
+  def multipleFeedbackReportFor(feedbackId: String, vrn: String): JsValue =
+    report(
+      feedbackId,
+      vrn,
+      Some(rdsCorrelationId),
+      Seq(englishFeedback, englishSecondFeedback),
+      Seq(welshFeedback, welshSecondFeedback)
+    )
+
   // No feedback: a single item 0 message and no correlation id because nothing needs acknowledging
   def noFeedbackReportFor(feedbackId: String, vrn: String): JsValue =
     report(feedbackId, vrn, None, Seq(englishNoFeedback), Seq(welshNoFeedback))
@@ -89,13 +121,13 @@ object RdsReportService:
 
   private def envelope(moduleId: String, outputs: JsObject*): JsObject =
     Json.obj(
-      "links" -> Json.arr(),
-      "version" -> 2,
-      "moduleId" -> moduleId,
-      "stepId" -> "execute",
+      "links"          -> Json.arr(),
+      "version"        -> 2,
+      "moduleId"       -> moduleId,
+      "stepId"         -> "execute",
       "executionState" -> "completed",
-      "metadata" -> Json.obj("module_id" -> moduleId, "step_id" -> "execute"),
-      "outputs" -> outputs
+      "metadata"       -> Json.obj("module_id" -> moduleId, "step_id" -> "execute"),
+      "outputs"        -> outputs
     )
 
   private def output(name: String, value: JsValue): JsObject = Json.obj("name" -> name, "value" -> value)
@@ -119,7 +151,7 @@ object RdsReportService:
       output("vrn", JsString(vrn)),
       output("createdDttm", JsString(createdDttm())),
       output("feedbackId", JsString(feedbackId)),
-      output("responseCode", JsNumber(code)), 
+      output("responseCode", JsNumber(code)),
       output("responseMessage", JsString(message)),
       output("rt_Record_Contacts_Outer", JsString(UUID.randomUUID().toString))
     )

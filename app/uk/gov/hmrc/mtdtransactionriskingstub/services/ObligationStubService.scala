@@ -22,7 +22,7 @@ import uk.gov.hmrc.mtdtransactionriskingstub.utils.{StubPeriodKeys, ValidationSt
 
 final case class ObligationLookupError(status: Int, error: ValidationStubError)
 
-// Resolves a period key to an open obligation, or to the error vat-api returns for it
+// Resolves a period key to an open obligation or to the error vat-api returns for it
 object ObligationStubService:
 
   def lookupByPeriodKey(periodKey: String): Either[ObligationLookupError, StubObligation] =
@@ -33,7 +33,8 @@ object ObligationStubService:
       case StubPeriodKeys.obligationsUnavailable => Left(ObligationLookupError(SERVICE_UNAVAILABLE, serviceUnavailableError))
       case _                                     => Right(endedObligation(periodKey))
 
-  private def endedObligation(periodKey: String): StubObligation =
+  // An ended obligation for any period key with no special key checks
+  def endedObligation(periodKey: String): StubObligation =
     StubObligation(periodKey, start = "2026-01-01", end = "2026-03-31", due = "2026-05-07")
 
   private val noOpenObligationError =
@@ -50,6 +51,6 @@ object ObligationStubService:
   private val insolventTraderError =
     ValidationStubError("RULE_INSOLVENT_TRADER", "The remote endpoint has indicated that the Trader is insolvent", None, selfWraps = false)
 
-  // vat-api's own 503 body, which TxR passes on unchanged
+  // vat-api's own 503 body which TxR passes on unchanged
   private val serviceUnavailableError =
     ValidationStubError("SERVICE_UNAVAILABLE", "Internal server error", None, selfWraps = false)
